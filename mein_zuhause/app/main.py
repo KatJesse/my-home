@@ -71,12 +71,12 @@ def safe_post(req):
  if origin and origin.split('://')[-1]!=host: raise HTTPException(403,'Ungueltiger Ursprung')
 
 def render(req,name,**kw):
- page_key={'home.html':'notes','edit.html':'notes','pantry.html':'pantry','pantry_edit.html':'pantry','shopping.html':'shopping','shopping_archive.html':'shopping','storage.html':'storage','storage_edit.html':'storage','settings.html':'settings','plotten.html':'plotten','tasks.html':'tasks','food.html':'food','food_archive.html':'food','backup.html':'settings','kfz.html':'kfz'}.get(name,'notes')
+ page_key={'home.html':'notes','edit.html':'notes','pantry.html':'pantry','pantry_edit.html':'pantry','shopping.html':'shopping','shopping_archive.html':'shopping','storage.html':'storage','storage_edit.html':'storage','settings.html':'settings','plotten.html':'plotten','tasks.html':'tasks','food.html':'food','food_archive.html':'food','backup.html':'settings','kfz.html':'kfz','clothing.html':'clothing'}.get(name,'notes')
  opts={}
  try:
   with db() as c:opts={r['key']:r['value'] for r in c.execute("SELECT key,value FROM app_settings WHERE key LIKE 'layout_%' OR key LIKE 'hide_tab_%'")}
  except sqlite3.OperationalError:pass
- pages=('notes','pantry','shopping','storage','plotten','tasks','food','kfz','settings')
+ pages=('notes','pantry','shopping','storage','plotten','tasks','food','kfz','clothing','settings')
  hidden_tabs={k for k in pages if opts.get('hide_tab_'+k)=='yes'}
  css=[]
  for page in pages:
@@ -96,12 +96,12 @@ def render(req,name,**kw):
    if cols in ('1','2','3','4'):props.append(f'--list-columns:{cols}')
    fields=opts.get(f'layout_{page}_{device}_fields','')
    if fields:
-    allowed={'notes':('title','category','updated'),'pantry':('name','location','shelf','quantity'),'shopping':('name','quantity','store'),'storage':('number','title','place'),'settings':('title',),'plotten':('name','manufacturer','kind','size','quantity','status'),'tasks':('title',),'food':('title','category','updated'),'kfz':('title',)}[page]
+    allowed={'notes':('title','category','updated'),'pantry':('name','location','shelf','quantity'),'shopping':('name','quantity','store'),'storage':('number','title','place'),'settings':('title',),'plotten':('name','manufacturer','kind','size','quantity','status'),'tasks':('title',),'food':('title','category','updated'),'kfz':('title',),'clothing':('title','size','quantity','category')}[page]
     for field in allowed:
      if field not in fields.split(','):props.append(f'--show-{field}:none')
    # Respect the user-defined field order in list summaries.
    if fields:
-    allowed_order={'pantry':('name','location','shelf','quantity'),'shopping':('name','quantity','store'),'storage':('number','title','place'),'notes':('title','category','updated'),'settings':('title',),'plotten':('name','manufacturer','kind','size','quantity','status'),'tasks':('title',),'food':('title','category','updated'),'kfz':('title',)}[page]
+    allowed_order={'pantry':('name','location','shelf','quantity'),'shopping':('name','quantity','store'),'storage':('number','title','place'),'notes':('title','category','updated'),'settings':('title',),'plotten':('name','manufacturer','kind','size','quantity','status'),'tasks':('title',),'food':('title','category','updated'),'kfz':('title',),'clothing':('title','size','quantity','category')}[page]
     ordered=[v.strip() for v in fields.split(',') if v.strip() in allowed_order]
     for index,field in enumerate(dict.fromkeys(ordered),1):
      props.append(f'--order-{field}:{index}')
@@ -116,7 +116,10 @@ def render(req,name,**kw):
       rule=root+' '+selectors[key]+'{font-weight:750}'
       if device=='mobile':rule='@media(max-width:700px){'+rule+'}'
       css.append(rule)
- return tpl.TemplateResponse(name,{'request':req,'user':user(req),'page_key':page_key,'nav_items':[('notes','Notizen','/'),('pantry','Vorräte','/pantry'),('shopping','Einkaufszettel','/shopping'),('storage','Lager','/storage'),('plotten','Plotten','/plotten'),('tasks','Aufgaben','/tasks'),('food','Essen','/food'),('kfz','KFZ','/kfz'),('settings','Einstellungen','/settings')],'hidden_tabs':hidden_tabs,'layout_css':'\n'.join(css),'ui_labels_json':json.dumps(load_ui_labels(),ensure_ascii=False).replace('<','\\u003c'),'ui_label_catalog':UI_LABEL_CATALOG,'ui_label_values':load_ui_labels(),**kw})
+ nav_order=opts.get('layout_nav_order','').split(',')
+ nav_items=[('notes','Notizen','/'),('pantry','Vorräte','/pantry'),('shopping','Einkaufszettel','/shopping'),('storage','Lager','/storage'),('plotten','Plotten','/plotten'),('tasks','Aufgaben','/tasks'),('food','Essen','/food'),('kfz','KFZ','/kfz'),('clothing','Bekleidung','/clothing'),('settings','Einstellungen','/settings')]
+ nav_items.sort(key=lambda x:nav_order.index(x[0]) if x[0] in nav_order else len(nav_order))
+ return tpl.TemplateResponse(name,{'request':req,'user':user(req),'page_key':page_key,'nav_items':nav_items,'hidden_tabs':hidden_tabs,'layout_css':'\n'.join(css),'ui_labels_json':json.dumps(load_ui_labels(),ensure_ascii=False).replace('<','\\u003c'),'ui_label_catalog':UI_LABEL_CATALOG,'ui_label_values':load_ui_labels(),**kw})
 def go(path): return RedirectResponse(path,status_code=303)
 
 def cfg():
@@ -178,6 +181,9 @@ def smb_action(action, category, filename, local=None):
   def call(command):
    r=subprocess.run(['smbclient','//'+server+'/'+share,'-A',auth,'-m','SMB3','-c',command],capture_output=True,text=True,timeout=45)
    if r.returncode: raise RuntimeError('SMB fehlgeschlagen: '+(r.stderr or r.stdout)[-300:])
+   return r.stdout
+  if action=='list':
+   return call('cd "'+remote+'"; ls')
   if action=='put':
    path=''
    for part in parts:
@@ -453,7 +459,7 @@ from app.plotten import install_plotten
 install_plotten(app,db,require,writer,safe_post,render,go,now)
 
 
-UI_LABEL_CATALOG=['# · ·  /  /  /  ·  Stück · Gesamtpreis Auftrag:  €', '(/)', '+', '+ Einkaufszettel', '+ Kiste / Gegenstand', '+ Lebensmittel', '+ Neuer Eintrag', '/ Abgelaufen Bald fällig', '1. Liste', 'Abbrechen', 'Abgleichen', 'Abmelden', 'Aktive Listen', 'Aktuelle Woche', 'Anhang löschen', 'Anmelden / einrichten', 'Archivieren', 'Archivierte Gerichte', 'Archivierte Gerichte löschen', 'Archivierte Listen', 'Artikel hinzufügen', 'Auf Einkaufszettel', 'Aufgabe hinzufügen', 'Aufgaben', 'Auftrag speichern', 'Aufträge', 'Bearbeiten', 'Bearbeitet:', 'Benutzer anlegen (Schreiber)', 'Benutzer löschen', 'Benutzerverwaltung', 'Bestand erfassen', 'Bestellhistorie', 'Bestellung buchen', 'Bestellungen / Wareneingang', 'Bezeichnungen anpassen', 'Bezeichnungen speichern', 'Dateien hochladen und OCR ausführen', 'Dauerhaft löschen', 'Direktlinks zu allen Seiten', 'Dokumente und Bilder', 'Einkauf schließen und archivieren', 'Einkauf vom Artikel', 'Einkaufsarchiv', 'Einkaufszettel', 'Einstellungen', 'Eintrag verwalten', 'Endgültig löschen', 'Entnommen (−1)', 'ErsteinrichtungAnmelden', 'Essen', 'Essensarchiv', 'Essensarchiv öffnen', 'Essensplan', 'Essensverlauf löschen', 'Fett', 'Filtern', 'Folie hinzufügen', 'Folienlager', 'Foto', 'Foto hochladen / ersetzen', 'Gekauftes schließen und archivieren', 'Gericht archivieren', 'Gericht bearbeiten', 'Gericht hinzufügen', 'Gericht speichern', 'Gerichte', 'Geschäft filtern', 'Heute', 'Hinzufügen', 'In Einkaufszettel wiederherstellen', 'In Papierkorb', 'Inventur / Ist-Bestand abgleichen', 'Kategorien', 'Kursiv', 'Lager', 'Lagerorte verwalten', 'Lagerplätze', 'Lagerplätze, Regalfächer und Kategorien verwalten', 'Layout und Navigation speichern', 'Linie', 'Liste anlegen', 'Liste bearbeiten', 'Liste löschen', 'Liste speichern', 'Listenparameter und Verwaltung', 'Listenverwaltung', 'Löschen', 'Medienspeicher', 'Navigation und Layout', 'Neue Aufgabe hinzufügen', 'Neue Aufgabenliste anlegen', 'Neue Folie erfassen', 'Neue Lagerposition erfassen', 'Neuen Auftrag anlegen', 'Neues Gericht anlegen', 'Niedrige Bestände auf Einkaufszettel', 'Notiz speichern', 'Notizen', 'Notizkategorien anzeigen / ausblenden', 'Nr.  ·', 'Nächste Woche →', 'PDF-Speicherziel', 'Plotten', 'Rechte speichern', 'Regalfächer', 'Registerkarten anzeigen', 'Reihenfolge speichern', 'Sortieren aktivieren', 'Speichern', 'Speichern und schließen', 'Speicherplatz', 'Speicherziel speichern', 'Standardbezeichnungen wiederherstellen', 'Suche und Filter', 'Suchen / filtern', 'Textillager', 'Vorratsverwaltung', 'Vorräte', 'Weitere Größe / Position', 'Wiederherstellen', 'Zum Tag hinzufügen', 'Zurück zum Einkaufszettel', 'Zutaten', '·  ·  Min.', '· Bestellung #', '×', 'Änderungen speichern', 'Übernehmen', 'Überschrift', 'Übersicht der angezeigten Aufträge', '– Layout anpassen', '• Liste', '← Essensplan', '← Lager', '← Vorherige Woche', '← Vorräte', '← Übersicht', '↑', '↓', '☐ To-do', '✎', '✎ Auftrag bearbeiten', '✕']
+UI_LABEL_CATALOG=['Bekleidung','# · ·  /  /  /  ·  Stück · Gesamtpreis Auftrag:  €', '(/)', '+', '+ Einkaufszettel', '+ Kiste / Gegenstand', '+ Lebensmittel', '+ Neuer Eintrag', '/ Abgelaufen Bald fällig', '1. Liste', 'Abbrechen', 'Abgleichen', 'Abmelden', 'Aktive Listen', 'Aktuelle Woche', 'Anhang löschen', 'Anmelden / einrichten', 'Archivieren', 'Archivierte Gerichte', 'Archivierte Gerichte löschen', 'Archivierte Listen', 'Artikel hinzufügen', 'Auf Einkaufszettel', 'Aufgabe hinzufügen', 'Aufgaben', 'Auftrag speichern', 'Aufträge', 'Bearbeiten', 'Bearbeitet:', 'Benutzer anlegen (Schreiber)', 'Benutzer löschen', 'Benutzerverwaltung', 'Bestand erfassen', 'Bestellhistorie', 'Bestellung buchen', 'Bestellungen / Wareneingang', 'Bezeichnungen anpassen', 'Bezeichnungen speichern', 'Dateien hochladen und OCR ausführen', 'Dauerhaft löschen', 'Direktlinks zu allen Seiten', 'Dokumente und Bilder', 'Einkauf schließen und archivieren', 'Einkauf vom Artikel', 'Einkaufsarchiv', 'Einkaufszettel', 'Einstellungen', 'Eintrag verwalten', 'Endgültig löschen', 'Entnommen (−1)', 'ErsteinrichtungAnmelden', 'Essen', 'Essensarchiv', 'Essensarchiv öffnen', 'Essensplan', 'Essensverlauf löschen', 'Fett', 'Filtern', 'Folie hinzufügen', 'Folienlager', 'Foto', 'Foto hochladen / ersetzen', 'Gekauftes schließen und archivieren', 'Gericht archivieren', 'Gericht bearbeiten', 'Gericht hinzufügen', 'Gericht speichern', 'Gerichte', 'Geschäft filtern', 'Heute', 'Hinzufügen', 'In Einkaufszettel wiederherstellen', 'In Papierkorb', 'Inventur / Ist-Bestand abgleichen', 'Kategorien', 'Kursiv', 'Lager', 'Lagerorte verwalten', 'Lagerplätze', 'Lagerplätze, Regalfächer und Kategorien verwalten', 'Layout und Navigation speichern', 'Linie', 'Liste anlegen', 'Liste bearbeiten', 'Liste löschen', 'Liste speichern', 'Listenparameter und Verwaltung', 'Listenverwaltung', 'Löschen', 'Medienspeicher', 'Navigation und Layout', 'Neue Aufgabe hinzufügen', 'Neue Aufgabenliste anlegen', 'Neue Folie erfassen', 'Neue Lagerposition erfassen', 'Neuen Auftrag anlegen', 'Neues Gericht anlegen', 'Niedrige Bestände auf Einkaufszettel', 'Notiz speichern', 'Notizen', 'Notizkategorien anzeigen / ausblenden', 'Nr.  ·', 'Nächste Woche →', 'PDF-Speicherziel', 'Plotten', 'Rechte speichern', 'Regalfächer', 'Registerkarten anzeigen', 'Reihenfolge speichern', 'Sortieren aktivieren', 'Speichern', 'Speichern und schließen', 'Speicherplatz', 'Speicherziel speichern', 'Standardbezeichnungen wiederherstellen', 'Suche und Filter', 'Suchen / filtern', 'Textillager', 'Vorratsverwaltung', 'Vorräte', 'Weitere Größe / Position', 'Wiederherstellen', 'Zum Tag hinzufügen', 'Zurück zum Einkaufszettel', 'Zutaten', '·  ·  Min.', '· Bestellung #', '×', 'Änderungen speichern', 'Übernehmen', 'Überschrift', 'Übersicht der angezeigten Aufträge', '– Layout anpassen', '• Liste', '← Essensplan', '← Lager', '← Vorherige Woche', '← Vorräte', '← Übersicht', '↑', '↓', '☐ To-do', '✎', '✎ Auftrag bearbeiten', '✕']
 def load_ui_labels():
  try:
   with db() as c:
@@ -492,3 +498,6 @@ install_backup(app,db,require,safe_post,render,go,BASE,FILES,DB,cfg,smb_action)
 
 from app.kfz import install_kfz
 app.state.kfz_pdf_export=install_kfz(app,db,require,writer,safe_post,render,go,now,BASE)
+
+from app.clothing import install_clothing
+install_clothing(app,db,require,writer,safe_post,render,go,now)

@@ -26,6 +26,7 @@ PDF_SECTIONS={
  'Aufgaben':['task_lists','task_items'],
  'Essen':['food_recipes','food_ingredients','food_plan'],
  'Einstellungen':['app_settings'],
+ 'Bekleidung':['clothing_categories','clothing_items'],
  'KFZ':['kfz_vehicles','kfz_events','kfz_files'],
 }
 EXCLUDE={'users','sessions','note_search','hidden_categories'}
@@ -110,7 +111,7 @@ def install_backup(app,db,require,safe_post,render,go,BASE,FILES,DB,cfg,smb_acti
       with db() as src,sqlite3.connect(snapshot) as dst:src.backup(dst)
       z.write(snapshot,'database/house.db')
      for f in (BASE/'kfz').rglob('*'):
-      if f.is_file() and not f.is_symlink() and f.suffix.lower()!='.pdf':z.write(f,'uploads/kfz/'+f.relative_to(BASE/'kfz').as_posix())
+      if f.is_file() and not f.is_symlink() and not re.fullmatch(r'fahrzeugakte-\d+\.pdf',f.name):z.write(f,'uploads/kfz/'+f.relative_to(BASE/'kfz').as_posix())
      for f in FILES.rglob('*'):
       if f.is_file() and not f.is_symlink():z.write(f,'uploads/'+f.relative_to(FILES).as_posix())
     os.replace(tmp,path)
@@ -120,6 +121,9 @@ def install_backup(app,db,require,safe_post,render,go,BASE,FILES,DB,cfg,smb_acti
   with LOCK:
    try:
     timestamp=stamp();folder=root/'aktuell';folder.mkdir(parents=True,exist_ok=True)
+    zpath=folder/('MeinZuhause-'+timestamp+'.zip');make_zip(zpath)
+    archives=sorted(folder.glob('MeinZuhause-*.zip'),reverse=True)
+    for old in archives[7:]:old.unlink(missing_ok=True)
     pdfs=[]
     for section in [*PDF_SECTIONS,'Weitere Daten']:
      pdf=folder/(section+'.pdf');build_pdf(section,pdf);publish(pdf,'PDFs/Aktuell',pdf.name);pdfs.append(pdf)
@@ -131,18 +135,18 @@ def install_backup(app,db,require,safe_post,render,go,BASE,FILES,DB,cfg,smb_acti
      for vid in kfz_ids:
       target=folder/('KFZ-Fahrzeug-'+str(vid)+'.pdf')
       vehicle_pdf(vid,target);publish(target,'PDFs/Aktuell',target.name);pdfs.append(target)
-    zpath=folder/('MeinZuhause-'+timestamp+'.zip');make_zip(zpath)
     daily_name='MeinZuhause-'+datetime.now(TZ).strftime('%Y-%m-%d')+'.zip'
     publish(zpath,'Backup/Aktuell',daily_name)
     from app.main import remote_settings
-    for age in range(7,10):
-     expired='MeinZuhause-'+(datetime.now(TZ)-timedelta(days=age)).strftime('%Y-%m-%d')+'.zip'
-     try:
-      if remote_settings().get('nas_mode')=='smb':smb_action('del','MeinZuhause-Sicherungen/Backup/Aktuell',expired)
-      else:(local_nas_path()/'Backup/Aktuell'/expired).unlink(missing_ok=True)
-     except Exception:pass
-    archives=sorted(folder.glob('MeinZuhause-*.zip'),reverse=True)
-    for old in archives[7:]:old.unlink(missing_ok=True)
+    cutoff=(datetime.now(TZ)-timedelta(days=7)).strftime('%Y-%m-%d')
+    try:
+     remote=remote_settings().get('nas_mode')=='smb'
+     names=re.findall(r'MeinZuhause-\d{4}-\d{2}-\d{2}\.zip',smb_action('list','MeinZuhause-Sicherungen/Backup/Aktuell','') or '') if remote else [p.name for p in (local_nas_path()/'Backup/Aktuell').glob('MeinZuhause-*.zip')]
+     for expired in names:
+      if re.fullmatch(r'MeinZuhause-\d{4}-\d{2}-\d{2}\.zip',expired) and expired[12:22]<=cutoff:
+       if remote:smb_action('del','MeinZuhause-Sicherungen/Backup/Aktuell',expired)
+       else:(local_nas_path()/'Backup/Aktuell'/expired).unlink(missing_ok=True)
+    except Exception:pass
     # Daily NAS names are stable and old daily snapshots are pruned
     # monthly snapshots created only once per month, immutable after creation.
     if monthly:

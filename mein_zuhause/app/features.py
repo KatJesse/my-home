@@ -313,9 +313,12 @@ def install_features(app,db,require,writer,safe_post,render,go,now,BASE,FILES,ha
  async def appearance_save(req:Request):
   admin(req);safe_post(req)
   data=await req.form()
-  pages=('notes','pantry','shopping','storage','plotten','tasks','food','kfz','settings')
+  pages=('notes','pantry','shopping','storage','plotten','tasks','food','kfz','clothing','settings')
   keys={'font','columns','gap','rowgap','menugap','bold','fields','stripe1','stripe2'}
   with db() as c:
+   order=[x.strip() for x in str(data.get('layout_nav_order','')).split(',') if x.strip() in pages]
+   order=list(dict.fromkeys(order))+[x for x in pages if x not in order]
+   c.execute('INSERT OR REPLACE INTO app_settings(key,value) VALUES (?,?)',('layout_nav_order',','.join(order)))
    for page in pages:
     for device in ('desktop','mobile'):
      for key in keys:
@@ -330,7 +333,7 @@ def install_features(app,db,require,writer,safe_post,render,go,now,BASE,FILES,ha
         import re
         if not re.fullmatch(r'#[0-9a-fA-F]{6}',value):raise HTTPException(400,'Farbwert ungueltig')
        if key in ('bold','fields'):
-        allowed={'notes':('title','category','updated'),'pantry':('name','location','shelf','quantity'),'shopping':('name','quantity','store'),'storage':('number','title','place'),'settings':('title',),'plotten':('name','manufacturer','kind','size','quantity','status'),'tasks':('title',),'food':('title','category','updated'),'kfz':('title',)}[page]
+        allowed={'notes':('title','category','updated'),'pantry':('name','location','shelf','quantity'),'shopping':('name','quantity','store'),'storage':('number','title','place'),'settings':('title',),'plotten':('name','manufacturer','kind','size','quantity','status'),'tasks':('title',),'food':('title','category','updated'),'kfz':('title',),'clothing':('title','size','quantity','category')}[page]
         value=','.join(v for v in value.split(',') if v in allowed)
        c.execute('INSERT INTO app_settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(field,value))
    for page in pages:
